@@ -1,0 +1,65 @@
+{{- if and .Values.postgres.enabled .Values.dbInit.enabled }}
+{{- $name := printf "%s-db-init" (include "cqrs-restate.fullname" .) }}
+# Create one database per microservice. Idempotent: safe to re-run.
+#
+# Runs as a post-install/post-upgrade hook, so it always executes after the
+# Cluster object exists and is deleted before the next run. The script polls
+# pg_isready, so it also covers the operator still bringing Postgres up.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "cqrs-restate.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "-5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 10
+  activeDeadlineSeconds: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        {{- include "cqrs-restate.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-databases
+          image: {{ include "cqrs-restate.image" .Values.images.dbInit }}
+          imagePullPolicy: {{ .Values.images.dbInit.pullPolicy }}
+          env:
+            - name: PGHOST
+              value: {{ printf "%s-pg-rw" (include "cqrs-restate.fullname" .) }}
+            - name: PGDATABASE
+              value: postgres
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cqrs-restate.dbSuperuserSecretName" . }}
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "cqrs-restate.dbSuperuserSecretName" . }}
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              until pg_isready -q; do echo "waiting for $PGHOST..."; sleep 2; done
+
+              for db in {{ join " " .Values.dbInit.databases }}; do
+                if [ "$(psql -d postgres -tAc "select 1 from pg_database where datname = '$db'")" = "1" ]; then
+                  echo "$db already exists"
+                else
+                  echo "creating $db"
+                  createdb -O {{ .Values.postgres.bootstrap.owner }} "$db"
+                fi
+              done
+          resources:
+            {{- toYaml .Values.dbInit.resources | nindent 12 }}
+{{- end }}

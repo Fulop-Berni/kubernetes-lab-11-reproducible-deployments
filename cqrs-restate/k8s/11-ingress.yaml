@@ -1,0 +1,47 @@
+# The application, plus the Restate UI where the lecture can show a live journal:
+# the suspended workflow, the durable calls, the compensations, the retries.
+#
+# Change both hosts to your own before deploying.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cqrs-restate
+  labels:
+    app.kubernetes.io/name: cqrs-restate-frontend
+    app.kubernetes.io/part-of: cqrs-restate
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: danicqrsrestate.sapi.click
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cqrs-restate-frontend
+                port:
+                  number: 8080
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: cqrs-restate-ui
+  labels:
+    app.kubernetes.io/name: cqrs-restate-server
+    app.kubernetes.io/part-of: cqrs-restate
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: danirestate.sapi.click
+      http:
+        paths:
+          # The admin API and UI. Read-only for a demo; do not expose it in
+          # anything that matters - it can cancel and kill invocations.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: cqrs-restate-server
+                port:
+                  number: 9070

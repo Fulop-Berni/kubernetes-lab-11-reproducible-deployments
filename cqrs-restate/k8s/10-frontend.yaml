@@ -1,0 +1,99 @@
+# The UI, plus a reverse proxy to the five HTTP APIs.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cqrs-restate-frontend
+  labels:
+    app.kubernetes.io/name: cqrs-restate-frontend
+    app.kubernetes.io/part-of: cqrs-restate
+    app.kubernetes.io/component: frontend
+spec:
+  replicas: 1
+  # The tenant namespace has a hard CPU-limit quota and all pods are
+  # already at it, so a surging rollout can never schedule the new pod.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cqrs-restate-frontend
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cqrs-restate-frontend
+        app.kubernetes.io/part-of: cqrs-restate
+        app.kubernetes.io/component: frontend
+    spec:
+      imagePullSecrets:
+        - name: lighthouse-registry
+      initContainers:
+        # nginx resolves its proxy_pass upstreams once, at startup, and exits if
+        # one is missing. Wait until every backend Service resolves, so the
+        # frontend pod can start before (or after) the five Deployments.
+        - name: wait-for-backends
+          image: lighthouse.tohka.us/example-projects/lab10-cqrs-restate-frontend:0.1
+          imagePullPolicy: Always
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              # Use the FQDN: busybox `nslookup` does not expand the search list
+              # the way nginx's getaddrinfo does.
+              ns="$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)"
+              for host in \
+                cqrs-restate-order-service \
+                cqrs-restate-customer-service \
+                cqrs-restate-warehouse-service \
+                cqrs-restate-invoice-service \
+                cqrs-restate-order-history-service; do
+                until nslookup "$host.$ns.svc.cluster.local" >/dev/null 2>&1; do
+                  echo "waiting for $host"
+                  sleep 2
+                done
+              done
+      containers:
+        - name: frontend
+          image: lighthouse.tohka.us/example-projects/lab10-cqrs-restate-frontend:0.1
+          imagePullPolicy: Always
+          ports:
+            - name: http
+              containerPort: 8080
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+            failureThreshold: 20
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cqrs-restate-frontend
+  labels:
+    app.kubernetes.io/name: cqrs-restate-frontend
+    app.kubernetes.io/part-of: cqrs-restate
+spec:
+  selector:
+    app.kubernetes.io/name: cqrs-restate-frontend
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

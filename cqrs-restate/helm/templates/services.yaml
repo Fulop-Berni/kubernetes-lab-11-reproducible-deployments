@@ -1,0 +1,128 @@
+{{- $root := . }}
+{{- $fullname := include "cqrs-restate.fullname" . }}
+{{- $dbSecret := include "cqrs-restate.dbSecretName" . }}
+{{- range $key, $svc := .Values.services }}
+{{- $name := printf "%s-%s-service" $fullname $key }}
+---
+# {{ $name }}: HTTP API ({{ $svc.port }}) plus the Restate endpoint ({{ $svc.restatePort }}).
+# All five run from one image; command: picks the entry point. The pod registers
+# itself with Restate on boot.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/component: {{ $svc.component }}
+    {{- include "cqrs-restate.labels" $root | nindent 4 }}
+spec:
+  replicas: 1
+  # The tenant namespace has a hard CPU-limit quota and all pods are already at
+  # it, so a surging rollout can never schedule the new pod.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- include "cqrs-restate.selectorLabels" (dict "name" $name "root" $root) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/component: {{ $svc.component }}
+        {{- include "cqrs-restate.labels" $root | nindent 8 }}
+    spec:
+      {{- with $root.Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: {{ $key }}-service
+          image: {{ include "cqrs-restate.image" $root.Values.images.services }}
+          imagePullPolicy: {{ $root.Values.images.services.pullPolicy }}
+          command: ["bun", "run", {{ $svc.entrypoint | quote }}]
+          env:
+            # Credentials come from the CloudNativePG generated secret.
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: password
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $dbSecret }}
+                  key: port
+            - name: DATABASE_URL
+              value: postgresql://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/{{ $svc.database }}
+            # Restate: the ingress for commands, the admin API for registration.
+            - name: RESTATE_INGRESS_URL
+              value: http://{{ $fullname }}-server:8080
+            - name: RESTATE_ADMIN_URL
+              value: http://{{ $fullname }}-server:9070
+            - name: RESTATE_PORT
+              value: {{ $svc.restatePort | quote }}
+            # How the runtime reaches this pod's endpoint.
+            - name: RESTATE_DEPLOYMENT_URI
+              value: http://{{ $name }}:{{ $svc.restatePort }}
+            - name: PORT
+              value: {{ $svc.port | quote }}
+            {{- range $upstream := $svc.upstreams }}
+            {{- $upstreamPort := (index $root.Values.services $upstream).port }}
+            - name: {{ $upstream | upper | replace "-" "_" }}_SERVICE_URL
+              value: http://{{ $fullname }}-{{ $upstream }}-service:{{ $upstreamPort }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $svc.port }}
+            - name: restate
+              containerPort: {{ $svc.restatePort }}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+          resources:
+            {{- toYaml $svc.resources | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "cqrs-restate.labels" $root | nindent 4 }}
+spec:
+  selector:
+    {{- include "cqrs-restate.selectorLabels" (dict "name" $name "root" $root) | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ $svc.port }}
+      targetPort: http
+    - name: restate
+      port: {{ $svc.restatePort }}
+      targetPort: restate
+{{- end }}

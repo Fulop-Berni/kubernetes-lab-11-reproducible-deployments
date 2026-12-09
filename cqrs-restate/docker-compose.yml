@@ -1,0 +1,139 @@
+# Local stack: Postgres + Restate + the five services + the UI.
+#
+#   docker compose up --build
+#
+#   app        http://localhost:8090
+#   restate UI http://localhost:9070   (watch the OrderWorkflow journal)
+#
+# Restate is installed exactly like in Kubernetes: one process, one volume, and
+# the services register themselves on boot. There is no broker to install.
+
+name: cqrs-restate
+
+x-service: &service
+  build:
+    context: .
+    dockerfile: docker/service.Dockerfile
+  image: cqrs-restate-service:local
+  restart: unless-stopped
+  depends_on:
+    postgres:
+      condition: service_healthy
+    restate:
+      condition: service_started
+  environment: &service-env
+    RESTATE_INGRESS_URL: http://restate:8080
+    RESTATE_ADMIN_URL: http://restate:9070
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      # postgres:18+ wants the mount one level above the data directory.
+      - pgdata:/var/lib/postgresql
+      - ./docker/db-init.sql:/docker-entrypoint-initdb.d/01-databases.sql:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  restate:
+    image: docker.restate.dev/restatedev/restate:1.8.1-hotfix.3
+    restart: unless-stopped
+    volumes:
+      - restate-data:/restate-data
+    ports:
+      - "8080:8080" # ingress
+      - "9070:9070" # admin API + web UI
+
+  order-service:
+    <<: *service
+    command: ["bun", "run", "services/order-service/src/index.ts"]
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/orders_db
+      PORT: "3101"
+      RESTATE_PORT: "9080"
+      RESTATE_DEPLOYMENT_URI: http://order-service:9080
+    ports:
+      - "3101:3101"
+
+  customer-service:
+    <<: *service
+    command: ["bun", "run", "services/customer-service/src/index.ts"]
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/customers_db
+      PORT: "3102"
+      RESTATE_PORT: "9081"
+      RESTATE_DEPLOYMENT_URI: http://customer-service:9081
+    ports:
+      - "3102:3102"
+
+  warehouse-service:
+    <<: *service
+    command: ["bun", "run", "services/warehouse-service/src/index.ts"]
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/warehouse_db
+      PORT: "3103"
+      RESTATE_PORT: "9082"
+      RESTATE_DEPLOYMENT_URI: http://warehouse-service:9082
+    ports:
+      - "3103:3103"
+
+  invoice-service:
+    <<: *service
+    command: ["bun", "run", "services/invoice-service/src/index.ts"]
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/invoices_db
+      PORT: "3104"
+      RESTATE_PORT: "9083"
+      RESTATE_DEPLOYMENT_URI: http://invoice-service:9083
+    ports:
+      - "3104:3104"
+
+  order-history-service:
+    <<: *service
+    command: ["bun", "run", "services/order-history-service/src/index.ts"]
+    environment:
+      <<: *service-env
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/order_history_db
+      PORT: "3105"
+      RESTATE_PORT: "9084"
+      RESTATE_DEPLOYMENT_URI: http://order-history-service:9084
+      # The rebuild workflow reads the four event stores over their read APIs.
+      ORDER_SERVICE_URL: http://order-service:3101
+      CUSTOMER_SERVICE_URL: http://customer-service:3102
+      WAREHOUSE_SERVICE_URL: http://warehouse-service:3103
+      INVOICE_SERVICE_URL: http://invoice-service:3104
+    ports:
+      - "3105:3105"
+
+  frontend:
+    build:
+      context: .
+      dockerfile: docker/frontend.Dockerfile
+    image: cqrs-restate-frontend:local
+    restart: unless-stopped
+    volumes:
+      # The image ships the Kubernetes upstreams; Compose uses its own names.
+      - ./docker/nginx.compose.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - order-service
+      - customer-service
+      - warehouse-service
+      - invoice-service
+      - order-history-service
+    ports:
+      - "8090:8080"
+
+volumes:
+  pgdata:
+  restate-data:

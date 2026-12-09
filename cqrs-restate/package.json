@@ -1,0 +1,27 @@
+{
+  "name": "cqrs-restate-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev:order": "bun run --watch services/order-service/src/index.ts",
+    "dev:customer": "bun run --watch services/customer-service/src/index.ts",
+    "dev:warehouse": "bun run --watch services/warehouse-service/src/index.ts",
+    "dev:invoice": "bun run --watch services/invoice-service/src/index.ts",
+    "dev:history": "bun run --watch services/order-history-service/src/index.ts",
+    "dev:frontend": "cd frontend && bun run dev",
+    "build:frontend": "cd frontend && bun run build",
+    "typecheck": "bunx tsc --noEmit"
+  },
+  "dependencies": {
+    "@restatedev/restate-sdk": "^1.18.4",
+    "hono": "^4.13.23",
+    "kysely": "^0.29.9",
+    "pg": "^8.23.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "@types/pg": "^8.15.6",
+    "typescript": "^5.9.3"
+  }
+}

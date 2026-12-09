@@ -1,0 +1,37 @@
+cqrs-restate is installed in namespace {{ .Release.Namespace }} as release {{ .Release.Name }}.
+
+Pods:
+  kubectl get pods -n {{ .Release.Namespace }} -l app.kubernetes.io/part-of=cqrs-restate
+
+{{- if .Values.ingress.enabled }}
+
+Application UI:
+{{- if .Values.ingress.app.tlsSecretName }}
+  https://{{ .Values.ingress.app.host }}
+{{- else }}
+  http://{{ .Values.ingress.app.host }}
+{{- end }}
+{{- if .Values.ingress.restateUi.enabled }}
+
+Restate UI and admin API (watch an OrderWorkflow journal here):
+{{- if .Values.ingress.restateUi.tlsSecretName }}
+  https://{{ .Values.ingress.restateUi.host }}/ui/
+{{- else }}
+  http://{{ .Values.ingress.restateUi.host }}/ui/
+{{- end }}
+{{- end }}
+{{- else }}
+
+Port-forward the UI instead:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "cqrs-restate.fullname" . }}-frontend 8080:{{ .Values.frontend.port }}
+  # http://localhost:8080
+{{- end }}
+
+The five services self-register with Restate on boot. The db-init and register
+Jobs run as post-install/post-upgrade hooks and are deleted afterwards; check
+them with:
+  kubectl -n {{ .Release.Namespace }} get jobs -l app.kubernetes.io/part-of=cqrs-restate
+
+Restate keeps its journal on the {{ include "cqrs-restate.fullname" . }}-data PVC.
+It needs more than 512Mi of memory because of its RocksDB cache; keep the 1Gi
+limit unless you also shrink RESTATE_ROCKSDB_TOTAL_MEMORY_SIZE.

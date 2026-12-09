@@ -1,0 +1,57 @@
+# Create one database per microservice. Idempotent: safe to re-apply.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cqrs-restate-db-init
+  labels:
+    app.kubernetes.io/name: cqrs-restate-db-init
+    app.kubernetes.io/part-of: cqrs-restate
+spec:
+  backoffLimit: 10
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cqrs-restate-db-init
+        app.kubernetes.io/part-of: cqrs-restate
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: create-databases
+          image: postgres:18-alpine
+          env:
+            - name: PGHOST
+              value: cqrs-restate-pg-rw
+            - name: PGUSER
+              valueFrom:
+                secretKeyRef:
+                  name: cqrs-restate-pg-superuser
+                  key: username
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cqrs-restate-pg-superuser
+                  key: password
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              until pg_isready -q; do echo "waiting for cqrs-restate-pg-rw..."; sleep 2; done
+
+              for db in orders_db customers_db warehouse_db invoices_db order_history_db; do
+                if [ "$(psql -d postgres -tAc "select 1 from pg_database where datname = '$db'")" = "1" ]; then
+                  echo "$db already exists"
+                else
+                  echo "creating $db"
+                  createdb -O app "$db"
+                fi
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 96Mi

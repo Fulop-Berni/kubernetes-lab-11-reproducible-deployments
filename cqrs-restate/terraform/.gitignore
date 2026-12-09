@@ -1,0 +1,7 @@
+# Provider binaries and the local state file. Commit .terraform.lock.hcl.
+.terraform/
+*.tfstate
+*.tfstate.*
+crash.log
+crash.*.log
+*.tfplan

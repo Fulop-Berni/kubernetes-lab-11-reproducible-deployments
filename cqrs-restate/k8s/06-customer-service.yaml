@@ -1,0 +1,121 @@
+# Customer Service - owns customers_db. One Customer Virtual Object per
+# customer, called by the order saga to reserve, capture and release credit.
+#
+# Two ports: the HTTP API behind the nginx proxy and the Restate endpoint the
+# runtime invokes. The pod registers itself with Restate on boot.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cqrs-restate-customer-service
+  labels:
+    app.kubernetes.io/name: cqrs-restate-customer-service
+    app.kubernetes.io/part-of: cqrs-restate
+    app.kubernetes.io/component: backend
+spec:
+  replicas: 1
+  # The tenant namespace has a hard CPU-limit quota and all pods are
+  # already at it, so a surging rollout can never schedule the new pod.
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cqrs-restate-customer-service
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cqrs-restate-customer-service
+        app.kubernetes.io/part-of: cqrs-restate
+        app.kubernetes.io/component: backend
+    spec:
+      imagePullSecrets:
+        - name: lighthouse-registry
+      containers:
+        - name: customer-service
+          image: lighthouse.tohka.us/example-projects/lab10-cqrs-restate-service:0.2
+          imagePullPolicy: Always
+          command: ["bun", "run", "services/customer-service/src/index.ts"]
+          env:
+            # The credentials come from the CloudNativePG generated secret.
+            - name: PG_USER
+              valueFrom:
+                secretKeyRef:
+                  name: cqrs-restate-pg-app
+                  key: username
+            - name: PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cqrs-restate-pg-app
+                  key: password
+            - name: PG_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: cqrs-restate-pg-app
+                  key: host
+            - name: PG_PORT
+              valueFrom:
+                secretKeyRef:
+                  name: cqrs-restate-pg-app
+                  key: port
+            - name: DATABASE_URL
+              value: postgresql://$(PG_USER):$(PG_PASSWORD)@$(PG_HOST):$(PG_PORT)/customers_db
+            # Restate: the ingress for commands, the admin API for registration.
+            - name: RESTATE_INGRESS_URL
+              value: http://cqrs-restate-server:8080
+            - name: RESTATE_ADMIN_URL
+              value: http://cqrs-restate-server:9070
+            - name: RESTATE_PORT
+              value: "9081"
+            # How the runtime reaches this pod's endpoint.
+            - name: RESTATE_DEPLOYMENT_URI
+              value: http://cqrs-restate-customer-service:9081
+            - name: PORT
+              value: "3102"
+          ports:
+            - name: http
+              containerPort: 3102
+            - name: restate
+              containerPort: 9081
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 3
+            failureThreshold: 40
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              cpu: 150m
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cqrs-restate-customer-service
+  labels:
+    app.kubernetes.io/name: cqrs-restate-customer-service
+    app.kubernetes.io/part-of: cqrs-restate
+spec:
+  selector:
+    app.kubernetes.io/name: cqrs-restate-customer-service
+  ports:
+    - name: http
+      port: 3102
+      targetPort: http
+    - name: restate
+      port: 9081
+      targetPort: restate

@@ -1,0 +1,118 @@
+{{- $fullname := include "cqrs-restate.fullname" . }}
+{{- $name := printf "%s-server" $fullname }}
+{{- $claim := .Values.restate.persistence.existingClaim | default (printf "%s-data" $fullname) }}
+{{- if and .Values.restate.persistence.enabled (not .Values.restate.persistence.existingClaim) }}
+# Journal + K/V state. One process, one volume, no external dependencies.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $claim }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "cqrs-restate.labels" . | nindent 4 }}
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: {{ .Values.restate.persistence.storageClassName }}
+  resources:
+    requests:
+      storage: {{ .Values.restate.persistence.size }}
+{{- end }}
+{{- if or .Values.restate.persistence.enabled .Values.restate.persistence.existingClaim }}
+---
+{{- end }}
+# Restate Server: the durable execution runtime. One process replaces the broker
+# *and* the publisher/consumer plumbing.
+#
+#   8080  ingress - what the HTTP APIs call and answer through
+#   9070  admin   - deployment registration, CLI and the web UI
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    app.kubernetes.io/component: runtime
+    {{- include "cqrs-restate.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.restate.replicas }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "cqrs-restate.selectorLabels" (dict "name" $name "root" .) | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        app.kubernetes.io/component: runtime
+        {{- include "cqrs-restate.labels" . | nindent 8 }}
+    spec:
+      containers:
+        - name: restate
+          image: {{ include "cqrs-restate.image" .Values.images.restate }}
+          imagePullPolicy: {{ .Values.images.restate.pullPolicy }}
+          env:
+            - name: RESTATE_NODE_NAME
+              value: {{ .Values.restate.nodeName | default (printf "%s-1" $fullname) | quote }}
+            - name: RESTATE_LOG_FILTER
+              value: {{ .Values.restate.logFilter | quote }}
+            # Restate reserves 2 GiB for RocksDB by default, enough to OOM a
+            # small pod. Budget ~40% of the memory limit instead.
+            - name: RESTATE_ROCKSDB_TOTAL_MEMORY_SIZE
+              value: {{ .Values.restate.rocksdbMemorySize | quote }}
+          ports:
+            - name: ingress
+              containerPort: 8080
+            - name: admin
+              containerPort: 9070
+          volumeMounts:
+            - name: data
+              mountPath: /restate-data
+          startupProbe:
+            httpGet:
+              path: /health
+              port: admin
+            periodSeconds: 3
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: admin
+            periodSeconds: 10
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: admin
+            periodSeconds: 20
+            timeoutSeconds: 3
+            failureThreshold: 5
+          resources:
+            {{- toYaml .Values.restate.resources | nindent 12 }}
+      volumes:
+        - name: data
+          {{- if or .Values.restate.persistence.enabled .Values.restate.persistence.existingClaim }}
+          persistentVolumeClaim:
+            claimName: {{ $claim }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "cqrs-restate.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "cqrs-restate.selectorLabels" (dict "name" $name "root" .) | nindent 4 }}
+  ports:
+    - name: ingress
+      port: 8080
+      targetPort: ingress
+    - name: admin
+      port: 9070
+      targetPort: admin

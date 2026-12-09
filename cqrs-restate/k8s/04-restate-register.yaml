@@ -1,0 +1,62 @@
+# Tell Restate where the five service endpoints live.
+#
+# The services also register themselves on boot (see shared/restate.ts). This Job
+# is the belt-and-braces version: it also covers the case where the Restate
+# volume is recreated while the application pods keep running.
+#
+# Requests go to the admin API directly, so the Job needs nothing but curl.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cqrs-restate-register
+  labels:
+    app.kubernetes.io/name: cqrs-restate-register
+    app.kubernetes.io/part-of: cqrs-restate
+spec:
+  backoffLimit: 30
+  activeDeadlineSeconds: 900
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cqrs-restate-register
+        app.kubernetes.io/part-of: cqrs-restate
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: register
+          image: curlimages/curl:8.11.1
+          env:
+            - name: ADMIN_URL
+              value: http://cqrs-restate-server:9070
+            - name: DEPLOYMENTS
+              value: >-
+                http://cqrs-restate-order-service:9080
+                http://cqrs-restate-customer-service:9081
+                http://cqrs-restate-warehouse-service:9082
+                http://cqrs-restate-invoice-service:9083
+                http://cqrs-restate-order-history-service:9084
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              until curl -sf "$ADMIN_URL/health" >/dev/null 2>&1; do
+                echo "waiting for the restate admin API..."
+                sleep 2
+              done
+
+              for uri in $DEPLOYMENTS; do
+                echo "registering $uri"
+                # Idempotent: re-registering the same URI is a no-op.
+                curl -sS -X POST "$ADMIN_URL/deployments" \
+                  -H 'content-type: application/json' \
+                  -d "{\"uri\":\"$uri\",\"use_http_11\":true}" >/dev/null
+              done
+              echo "all deployments registered"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 64Mi

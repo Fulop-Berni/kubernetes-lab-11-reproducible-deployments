@@ -1,0 +1,220 @@
+# Default values for the cqrs-restate chart.
+#
+# Every name is derived from the release name, so
+#   helm install cqrs-restate ./helm -n <namespace>
+# reproduces the objects in ../k8s/ exactly (cqrs-restate-*). Set
+# fullnameOverride to decouple the two.
+#
+# Prerequisites:
+#   * the CloudNativePG operator (the postgresql.cnpg.io/v1 Cluster CRD)
+#   * an ingress controller (the manifests target Traefik)
+#   * the imagePullSecrets below, if the images live in a private registry
+
+# Override the chart name used in resource names. Empty keeps "cqrs-restate".
+nameOverride: ""
+# Replace the "<release>-<chart>" prefix everywhere. Empty derives it.
+fullnameOverride: ""
+
+# Pull secret for the application images. The CloudNativePG, Postgres and curl
+# images are public and are pulled anonymously.
+imagePullSecrets:
+  - name: lighthouse-registry
+
+images:
+  # One image, five entry points; each service picks its own with `command`.
+  services:
+    repository: lighthouse.tohka.us/example-projects/lab10-cqrs-restate-service
+    tag: "0.2"
+    pullPolicy: Always
+  frontend:
+    repository: lighthouse.tohka.us/example-projects/lab10-cqrs-restate-frontend
+    tag: "0.1"
+    pullPolicy: Always
+  restate:
+    repository: docker.restate.dev/restatedev/restate
+    tag: "1.8.1-hotfix.3"
+    pullPolicy: IfNotPresent
+  dbInit:
+    repository: postgres
+    tag: "18-alpine"
+    pullPolicy: IfNotPresent
+  register:
+    repository: curlimages/curl
+    tag: "8.11.1"
+    pullPolicy: IfNotPresent
+
+# How the services reach Postgres. The chart creates a CloudNativePG cluster
+# and consumes the application secret it generates. To point at an external
+# database instead, set postgres.enabled=false and connectionSecret to a Secret
+# holding username, password, host and port keys.
+database:
+  connectionSecret: ""
+
+postgres:
+  # Requires the CloudNativePG operator. The operator creates <name>-pg-app
+  # (application role, used by the services) and <name>-pg-superuser (used by
+  # the db-init Job to create one database per service).
+  enabled: true
+  instances: 1
+  enableSuperuserAccess: true
+  storage:
+    size: 2Gi
+    storageClassName: local-path
+  bootstrap:
+    # The operator creates a bootstrap database named `app`; the db-init Job
+    # adds the five application databases to the same instance.
+    database: app
+    owner: app
+  parameters:
+    max_connections: "100"
+    shared_buffers: 128MB
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+dbInit:
+  # One database per service. Idempotent: the Job checks before createdb.
+  enabled: true
+  databases:
+    - orders_db
+    - customers_db
+    - warehouse_db
+    - invoices_db
+    - order_history_db
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 96Mi
+
+restate:
+  # Single-node server. For a real cluster use the Restate Helm chart/operator;
+  # nothing in the application changes.
+  replicas: 1
+  # Defaults to "<fullname>-1". Only used as RESTATE_NODE_NAME.
+  nodeName: ""
+  logFilter: restate=info
+  # Restate reserves 2 GiB for RocksDB by default, which OOMs a small pod.
+  # Budget ~40% of the 1 GiB memory limit. Do not shrink the limit.
+  rocksdbMemorySize: 384 MiB
+  persistence:
+    # Set enabled=false for an ephemeral pod (loses the journal on restart).
+    enabled: true
+    size: 1Gi
+    storageClassName: local-path
+    # Use an existing PVC instead of creating one.
+    existingClaim: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 192Mi
+    limits:
+      cpu: 400m
+      memory: 1Gi
+
+registration:
+  # Belt-and-braces registration Job. The services also register themselves on
+  # boot; this Job covers a recreated Restate volume while the pods keep running.
+  enabled: true
+
+# The five services. Key = short name, used as "<fullname>-<key>-service".
+# Each pod serves the HTTP API (port) and the Restate endpoint (restatePort).
+services:
+  order:
+    port: 3101
+    restatePort: 9080
+    database: orders_db
+    entrypoint: services/order-service/src/index.ts
+    # Restate Workflow OrderWorkflow, one per order (the saga).
+    component: backend
+    upstreams: []
+    resources: &serviceResources
+      requests:
+        cpu: 25m
+        memory: 64Mi
+      limits:
+        cpu: 150m
+        memory: 256Mi
+
+  customer:
+    port: 3102
+    restatePort: 9081
+    database: customers_db
+    entrypoint: services/customer-service/src/index.ts
+    # Virtual Object Customer, one per customer.
+    component: backend
+    upstreams: []
+    resources: *serviceResources
+
+  warehouse:
+    port: 3103
+    restatePort: 9082
+    database: warehouse_db
+    entrypoint: services/warehouse-service/src/index.ts
+    # Virtual Object Warehouse, key "main".
+    component: backend
+    upstreams: []
+    resources: *serviceResources
+
+  invoice:
+    port: 3104
+    restatePort: 9083
+    database: invoices_db
+    entrypoint: services/invoice-service/src/index.ts
+    # Virtual Object Invoice, one per order.
+    component: backend
+    upstreams: []
+    resources: *serviceResources
+
+  order-history:
+    port: 3105
+    restatePort: 9084
+    database: order_history_db
+    entrypoint: services/order-history-service/src/index.ts
+    # The query side: HistoryFeed + RebuildWorkflow replay the four event stores.
+    component: backend
+    # Rendered as ORDER_SERVICE_URL, CUSTOMER_SERVICE_URL, ... using each
+    # upstream's port from this map.
+    upstreams:
+      - order
+      - customer
+      - warehouse
+      - invoice
+    resources: *serviceResources
+
+frontend:
+  port: 8080
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
+
+ingress:
+  enabled: true
+  className: traefik
+  annotations: {}
+  # The application UI (and the nginx proxy to the five HTTP APIs).
+  app:
+    host: danicqrsrestate.sapi.click
+    path: /
+    pathType: Prefix
+    # Optional: an existing TLS secret, e.g. the cluster wildcard. Empty leaves
+    # TLS to the ingress controller / cert-manager.
+    tlsSecretName: ""
+  # The Restate admin API and web UI. Read-only for a demo - it can cancel and
+  # kill invocations, so do not expose it anywhere that matters.
+  restateUi:
+    enabled: true
+    host: danirestate.sapi.click
+    path: /
+    pathType: Prefix
+    tlsSecretName: ""

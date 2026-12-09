@@ -1,0 +1,63 @@
+{{- if .Values.registration.enabled }}
+{{- $fullname := include "cqrs-restate.fullname" . }}
+{{- $name := printf "%s-register" $fullname }}
+{{- $admin := printf "http://%s-server:9070" $fullname }}
+# Tell Restate where the five service endpoints live.
+#
+# The services also register themselves on boot (shared/restate.ts). This Job is
+# the belt-and-braces version: it covers a recreated Restate volume while the
+# application pods keep running. Re-registering the same URI is a no-op.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: {{ $name }}
+    {{- include "cqrs-restate.labels" . | nindent 4 }}
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-weight: "5"
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 30
+  activeDeadlineSeconds: 900
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ $name }}
+        {{- include "cqrs-restate.labels" . | nindent 8 }}
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: register
+          image: {{ include "cqrs-restate.image" .Values.images.register }}
+          imagePullPolicy: {{ .Values.images.register.pullPolicy }}
+          env:
+            - name: ADMIN_URL
+              value: {{ $admin }}
+            - name: DEPLOYMENTS
+              value: {{ range $i, $key := keys .Values.services | sortAlpha }}{{ if $i }} {{ end }}http://{{ $fullname }}-{{ $key }}-service:{{ (index $.Values.services $key).restatePort }}{{ end }}
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -eu
+              until curl -sf "$ADMIN_URL/health" >/dev/null 2>&1; do
+                echo "waiting for the restate admin API..."
+                sleep 2
+              done
+
+              for uri in $DEPLOYMENTS; do
+                echo "registering $uri"
+                curl -sS -X POST "$ADMIN_URL/deployments" \
+                  -H 'content-type: application/json' \
+                  -d "{\"uri\":\"$uri\",\"use_http_11\":true}" >/dev/null
+              done
+              echo "all deployments registered"
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 64Mi
+{{- end }}

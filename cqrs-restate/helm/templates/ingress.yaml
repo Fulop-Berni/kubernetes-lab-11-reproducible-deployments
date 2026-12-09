@@ -1,0 +1,72 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullname := include "cqrs-restate.fullname" . }}
+{{- $app := .Values.ingress.app }}
+{{- $ui := .Values.ingress.restateUi }}
+# The application, plus the Restate UI where the lecture shows a live journal:
+# the suspended workflow, the durable calls, the compensations and the retries.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels:
+    app.kubernetes.io/name: {{ $fullname }}-frontend
+    {{- include "cqrs-restate.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if $app.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ $app.host }}
+      secretName: {{ $app.tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $app.host }}
+      http:
+        paths:
+          - path: {{ $app.path }}
+            pathType: {{ $app.pathType }}
+            backend:
+              service:
+                name: {{ $fullname }}-frontend
+                port:
+                  number: {{ .Values.frontend.port }}
+{{- if $ui.enabled }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}-ui
+  labels:
+    app.kubernetes.io/name: {{ $fullname }}-server
+    {{- include "cqrs-restate.labels" . | nindent 4 }}
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- if $ui.tlsSecretName }}
+  tls:
+    - hosts:
+        - {{ $ui.host }}
+      secretName: {{ $ui.tlsSecretName }}
+  {{- end }}
+  rules:
+    - host: {{ $ui.host }}
+      http:
+        paths:
+          # The admin API and UI. Read-only for a demo; do not expose it in
+          # anything that matters - it can cancel and kill invocations.
+          - path: {{ $ui.path }}
+            pathType: {{ $ui.pathType }}
+            backend:
+              service:
+                name: {{ $fullname }}-server
+                port:
+                  number: 9070
+{{- end }}
+{{- end }}

@@ -1,0 +1,16 @@
+apiVersion: v2
+name: cqrs-restate
+description: |
+  CQRS demo on Restate: five microservices, a single-node Restate server, a
+  CloudNativePG cluster and two Ingresses.
+type: application
+version: 0.1.1
+appVersion: "0.2"
+keywords:
+  - cqrs
+  - restate
+  - durable-workflows
+  - cloudnative-pg
+home: https://github.com/darktohka/kubernetes-lab-11-reproducible-deployments
+maintainers:
+  - name: Derzsi Daniel

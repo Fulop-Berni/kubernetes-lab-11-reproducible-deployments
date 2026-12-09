@@ -1,0 +1,37 @@
+# One CloudNativePG cluster, one database per service (four write side plus the
+# order-history view). The operator creates a database named `app` for
+# bootstrapping; the Job in 02-db-init.yaml creates the five application
+# databases on the same instance.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: cqrs-restate-pg
+  labels:
+    app.kubernetes.io/name: cqrs-restate-pg
+    app.kubernetes.io/part-of: cqrs-restate
+spec:
+  instances: 1
+  enableSuperuserAccess: true
+  primaryUpdateStrategy: unsupervised
+
+  bootstrap:
+    initdb:
+      database: app
+      owner: app
+
+  storage:
+    size: 2Gi
+    storageClass: local-path
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  postgresql:
+    parameters:
+      max_connections: "100"
+      shared_buffers: 128MB
