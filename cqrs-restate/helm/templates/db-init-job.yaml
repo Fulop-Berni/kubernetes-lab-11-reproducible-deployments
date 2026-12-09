@@ -26,6 +26,10 @@ spec:
         {{- include "cqrs-restate.labels" . | nindent 8 }}
     spec:
       restartPolicy: OnFailure
+      {{- with include "cqrs-restate.imagePullSecrets" . | trim }}
+      imagePullSecrets:
+        {{- . | nindent 8 }}
+      {{- end }}
       containers:
         - name: create-databases
           image: {{ include "cqrs-restate.image" .Values.images.dbInit }}

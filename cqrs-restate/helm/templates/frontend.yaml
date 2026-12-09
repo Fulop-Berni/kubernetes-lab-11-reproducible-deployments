@@ -29,9 +29,9 @@ spec:
         # subPath mounts never refresh, so roll the pod when the config changes.
         checksum/nginx-conf: {{ include "cqrs-restate.frontendNginxConf" . | sha256sum }}
     spec:
-      {{- with .Values.imagePullSecrets }}
+      {{- with include "cqrs-restate.imagePullSecrets" . | trim }}
       imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
+        {{- . | nindent 8 }}
       {{- end }}
       initContainers:
         # nginx resolves its proxy_pass upstreams once, at startup, and exits if

@@ -47,6 +47,10 @@ spec:
         app.kubernetes.io/component: runtime
         {{- include "cqrs-restate.labels" . | nindent 8 }}
     spec:
+      {{- with include "cqrs-restate.imagePullSecrets" . | trim }}
+      imagePullSecrets:
+        {{- . | nindent 8 }}
+      {{- end }}
       containers:
         - name: restate
           image: {{ include "cqrs-restate.image" .Values.images.restate }}

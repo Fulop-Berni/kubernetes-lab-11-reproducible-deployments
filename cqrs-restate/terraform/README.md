@@ -21,8 +21,9 @@ outputs.tf          URLs, object names and the command to watch the rollout
 
 - Terraform >= 1.6 and the `kubernetes` provider (downloaded by `terraform init`)
 - the CloudNativePG operator and its `postgresql.cnpg.io/v1` CRD
-- an ingress controller (the defaults target Traefik) and the
-  `lighthouse-registry` pull secret
+- an ingress controller (the defaults target Traefik)
+- a pull secret *only if* your registry needs credentials: `image_pull_secrets`
+  defaults to `[]`, so the pods inherit the ServiceAccount's secrets
 
 ## Use
 
@@ -60,6 +61,9 @@ Everything in `variables.tf`; `terraform.tfvars` only sets what differs from
 the defaults:
 
 - `namespace`, `create_namespace`, `name_prefix`, `kubeconfig_path`, `kube_context`
+- `image_pull_secrets` - empty by default; `null` is accepted and means the
+  same, so a tfvars file can turn it off. An empty list omits the field from
+  every pod (the ServiceAccount's secrets still apply).
 - `service_image`, `frontend_image`, `restate_image`, `db_init_image`,
   `register_image` (repository/tag/pull policy)
 - `postgres` (instances, storage, bootstrap database, resources, external secret)

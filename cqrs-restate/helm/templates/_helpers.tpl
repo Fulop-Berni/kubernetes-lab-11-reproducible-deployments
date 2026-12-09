@@ -122,3 +122,44 @@ Image reference for a values entry with repository/tag.
 {{- define "cqrs-restate.image" -}}
 {{- printf "%s:%s" .repository (.tag | toString) }}
 {{- end }}
+
+{{/*
+The imagePullSecrets list for a pod spec, without the key.
+
+Accepts a list of secret names, Helm's usual list of {name: ...} maps, or the
+single-string forms --set produces:
+  --set imagePullSecrets=lighthouse-registry   -> one name
+  --set imagePullSecrets=[]                    -> the string "[]" -> none
+(without this, "[]" is truthy and would render as a scalar, which the API
+server rejects).
+
+Renders nothing when .Values.imagePullSecrets is empty (the default), so the
+pod keeps the ServiceAccount's pull secrets instead of referencing a Secret
+that may not exist. Call it with the root context and guard on the rendered
+string, not on the value:
+
+  {{- with include "cqrs-restate.imagePullSecrets" $ | trim }}
+  imagePullSecrets:
+    {{- . | nindent 8 }}
+  {{- end }}
+*/}}
+{{- define "cqrs-restate.imagePullSecrets" -}}
+{{- $value := .Values.imagePullSecrets -}}
+{{- if kindIs "string" $value -}}
+{{- $value = trim $value -}}
+{{- if not $value -}}
+{{- $value = list -}}
+{{- else if hasPrefix "[" $value -}}
+{{- $value = fromJsonArray $value -}}
+{{- else -}}
+{{- $value = list $value -}}
+{{- end -}}
+{{- end -}}
+{{- $secrets := list -}}
+{{- range $value -}}
+{{- $secrets = append $secrets (kindIs "string" . | ternary (dict "name" .) .) -}}
+{{- end -}}
+{{- if $secrets -}}
+{{- toYaml $secrets -}}
+{{- end -}}
+{{- end }}

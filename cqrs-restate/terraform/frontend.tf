@@ -37,7 +37,7 @@ resource "kubernetes_deployment_v1" "frontend" {
 
       spec {
         dynamic "image_pull_secrets" {
-          for_each = var.image_pull_secrets
+          for_each = local.image_pull_secrets
           content {
             name = image_pull_secrets.value
           }

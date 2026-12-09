@@ -8,17 +8,30 @@
 # Prerequisites:
 #   * the CloudNativePG operator (the postgresql.cnpg.io/v1 Cluster CRD)
 #   * an ingress controller (the manifests target Traefik)
-#   * the imagePullSecrets below, if the images live in a private registry
+#   * imagePullSecrets below, if the images live in a private registry and the
+#     namespace's ServiceAccount does not already carry the credentials
 
 # Override the chart name used in resource names. Empty keeps "cqrs-restate".
 nameOverride: ""
 # Replace the "<release>-<chart>" prefix everywhere. Empty derives it.
 fullnameOverride: ""
 
-# Pull secret for the application images. The CloudNativePG, Postgres and curl
-# images are public and are pulled anonymously.
-imagePullSecrets:
-  - name: lighthouse-registry
+# Pull secrets for the application images. Empty by default, so a cluster with
+# no pull secret (public images, or a registry mirror) deploys unchanged: the
+# pods then inherit the ServiceAccount's imagePullSecrets, as Kubernetes does
+# for any pod that omits the field.
+#
+# Set it only when the credentials are neither on the ServiceAccount nor
+# anonymous. Either form works:
+#   imagePullSecrets:
+#     - lighthouse-registry
+#   imagePullSecrets:
+#     - name: lighthouse-registry
+#
+# The course cluster's private registry (lighthouse.tohka.us) needs
+# lighthouse-registry here; install with
+#   --set imagePullSecrets[0].name=lighthouse-registry
+imagePullSecrets: []
 
 images:
   # One image, five entry points; each service picks its own with `command`.

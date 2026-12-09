@@ -37,9 +37,10 @@ variable "name_prefix" {
 }
 
 variable "image_pull_secrets" {
-  description = "Pull secrets for the application images (private registry)."
+  description = "Pull secrets for the application pods. Empty means the pods inherit the namespace's ServiceAccount secrets (and the images must be anonymously pullable). The course registry needs [\"lighthouse-registry\"]."
   type        = list(string)
-  default     = ["lighthouse-registry"]
+  nullable    = true
+  default     = []
 }
 
 variable "service_image" {

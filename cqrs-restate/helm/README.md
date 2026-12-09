@@ -13,8 +13,8 @@ Install it *instead of* the raw manifests, not beside them: the names collide.
 - a namespace (the course tenant namespace, e.g. `dani`)
 - the CloudNativePG operator and its `postgresql.cnpg.io/v1` CRD
 - an ingress controller (values default to Traefik)
-- the `lighthouse-registry` pull secret, or your own via
-  `imagePullSecrets` in a values file
+- a pull secret *only if* your registry needs credentials: `imagePullSecrets`
+  is empty by default, so pods fall back to the namespace's ServiceAccount
 
 ## Install
 
@@ -45,7 +45,7 @@ clean slate. The two hook Jobs were already removed by their hook policy.
 
 | Value | Meaning |
 | --- | --- |
-| `imagePullSecrets` | secrets for the application images |
+| `imagePullSecrets` | secret names (or `{name: ...}` maps) for private images; empty by default |
 | `images.*` | repository, tag and pull policy per component |
 | `postgres.*` | CloudNativePG instances, storage, bootstrap database, resources |
 | `dbInit.databases` | databases created before the services start |
@@ -66,6 +66,13 @@ To use an external Postgres instead of the operator, set
 
 ## Behaviour worth knowing
 
+- `imagePullSecrets` is empty by default: the `imagePullSecrets` field is then
+  omitted from every pod, so a cluster with no such Secret (public images, a
+  registry mirror, or credentials already on the ServiceAccount) installs
+  cleanly. Set it only when the registry needs auth, e.g.
+  `--set imagePullSecrets[0].name=lighthouse-registry` or in a values file.
+  A plain string, a `[]` from `--set`, and the usual `{name: ...}` maps are all
+  normalised; an empty result emits nothing.
 - `db-init` and `register` are Helm hooks (`post-install,post-upgrade`) with
   `before-hook-creation,hook-succeeded` deletion, so every upgrade re-runs them
   and leaves no completed pods behind. `db-init` polls `pg_isready`, so it

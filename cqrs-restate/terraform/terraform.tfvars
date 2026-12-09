@@ -20,3 +20,6 @@ create_namespace = false
 # Not in the course namespace - examples of the knobs:
 # postgres = { instances = 2, storage_size = "5Gi" }
 # restate  = { memory_limit = "2Gi", rocksdb_memory_size = "768 MiB" }
+# The images are anonymously pullable unless your registry needs credentials;
+# then list the Secret (it must exist in the namespace):
+# image_pull_secrets = ["lighthouse-registry"]

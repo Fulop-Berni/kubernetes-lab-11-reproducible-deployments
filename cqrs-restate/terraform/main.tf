@@ -15,6 +15,12 @@ locals {
   restate_persistent = var.restate.persistence_enabled || var.restate.existing_claim != ""
   restate_claim      = var.restate.existing_claim != "" ? var.restate.existing_claim : "${local.name}-data"
 
+  # Pull secrets for the application pods. The variable may be set to null (a
+  # tfvars file can do that) and dynamic for_each rejects null, so normalise it
+  # once. An empty list means the pods inherit the ServiceAccount's secrets,
+  # which is what Kubernetes does when the field is omitted.
+  image_pull_secrets = var.image_pull_secrets == null ? [] : var.image_pull_secrets
+
   # The five services with their object names and the upstream URLs derived
   # from var.services (ORDER_SERVICE_URL, CUSTOMER_SERVICE_URL, ...).
   services = {
@@ -111,6 +117,13 @@ resource "kubernetes_deployment_v1" "restate" {
       }
 
       spec {
+        dynamic "image_pull_secrets" {
+          for_each = local.image_pull_secrets
+          content {
+            name = image_pull_secrets.value
+          }
+        }
+
         container {
           name  = "restate"
           image = "${var.restate_image.repository}:${var.restate_image.tag}"
@@ -241,8 +254,9 @@ resource "kubernetes_job_v1" "db_init" {
 
   metadata {
     # Hash-suffixed: a Job pod template is immutable, so a changed database
-    # list (or image) creates a new Job instead of an impossible update.
-    name      = "${local.name}-db-init-${substr(sha1(jsonencode([var.db_init.databases, var.db_init_image, var.postgres.bootstrap_owner])), 0, 8)}"
+    # list, image or pull-secret list creates a new Job instead of an impossible
+    # update.
+    name      = "${local.name}-db-init-${substr(sha1(jsonencode([var.db_init.databases, var.db_init_image, var.postgres.bootstrap_owner, local.image_pull_secrets])), 0, 8)}"
     namespace = var.namespace
     labels    = merge(local.labels, { "app.kubernetes.io/name" = "${local.name}-db-init" })
   }
@@ -259,6 +273,13 @@ resource "kubernetes_job_v1" "db_init" {
 
       spec {
         restart_policy = "OnFailure"
+
+        dynamic "image_pull_secrets" {
+          for_each = local.image_pull_secrets
+          content {
+            name = image_pull_secrets.value
+          }
+        }
 
         container {
           name  = "create-databases"
@@ -330,7 +351,7 @@ resource "kubernetes_job_v1" "register" {
   count = var.restate.registration_enabled ? 1 : 0
 
   metadata {
-    name      = "${local.name}-register-${substr(sha1(jsonencode([for key in sort(keys(var.services)) : "${key}:${var.services[key].restate_port}"])), 0, 8)}"
+    name      = "${local.name}-register-${substr(sha1(jsonencode([[for key in sort(keys(var.services)) : "${key}:${var.services[key].restate_port}"], local.image_pull_secrets])), 0, 8)}"
     namespace = var.namespace
     labels    = merge(local.labels, { "app.kubernetes.io/name" = "${local.name}-register" })
   }
@@ -347,6 +368,13 @@ resource "kubernetes_job_v1" "register" {
 
       spec {
         restart_policy = "OnFailure"
+
+        dynamic "image_pull_secrets" {
+          for_each = local.image_pull_secrets
+          content {
+            name = image_pull_secrets.value
+          }
+        }
 
         container {
           name  = "register"
